@@ -23,6 +23,7 @@ const SECRETS = [
   { id: 'catch', name: 'Lucky catch', hint: 'Keep an eye on the sky. Things fall… rarely.' },
   { id: 'director', name: 'Director’s Cut', hint: 'One button likes to be held, not tapped.' },
   { id: 'sweater', name: 'Ugly sweater', hint: 'There’s a present on this page. Unwrap it.' },
+  { id: 'virginia', name: 'Yes, Virginia', hint: 'Some days are worth counting. Three times, quickly.' },
 ];
 const foundSecrets = () => { try { return JSON.parse(store.get('xmasSecrets') || '[]'); } catch { return []; } };
 function renderSecrets() {
@@ -42,6 +43,7 @@ window.secretFound = (id) => {
   else setTimeout(() => toast(`🤫 Secret found! ${n} of ${SECRETS.length}`), 2300);
 };
 function allSecrets() {
+  store.set('xmasAllSecrets', '1');
   fanfare();
   [0, 300, 600, 900].forEach((d, i) => setTimeout(() => burst(innerWidth * (0.15 + i * 0.23), innerHeight * 0.35, 80), d));
   const b = $('fullhouse');
@@ -70,6 +72,20 @@ $('secretsBtn').addEventListener('click', () => {
   });
 });
 renderSecrets();
+setTimeout(() => { const f = foundSecrets(); if (SECRETS.every((x) => f.includes(x.id)) && !store.get('xmasAllSecrets')) allSecrets(); }, 2500);
+
+/* ---------- 8th secret: tap the days in the countdown 3× → "Yes, Virginia" ---------- */
+(() => {
+  let taps = [];
+  const box = $('cdD') && $('cdD').parentElement;
+  if (!box) return;
+  box.style.cursor = 'pointer';
+  box.addEventListener('click', () => {
+    const now = Date.now(); taps = taps.filter((t) => now - t < 1500); taps.push(now);
+    box.classList.remove('ping'); void box.offsetWidth; box.classList.add('ping');
+    if (taps.length >= 3) { taps = []; audio(); jingle(); document.body.classList.add('to-virginia'); setTimeout(() => { location.href = 'virginia.html'; }, 600); }
+  });
+})();
 
 /* ---------- 2. shake → snow globe ---------- */
 let globeBusy = false, motionOn = false, motionGranted = false;
@@ -261,10 +277,50 @@ function maybeWrap() {
     audio(); w.classList.add('open'); whoosh(); fanfare();
     [0, 250, 500].forEach((d, i) => setTimeout(() => burst(innerWidth * (0.25 + i * 0.25), innerHeight * 0.4, 100), d + 300));
     store.set('xmasUnwrapped2026', '1');
-    setTimeout(() => { w.classList.remove('on', 'open'); document.body.classList.remove('wrapped'); toast('🎄 MERRY CHRISTMAS! See you at 11:30!'); }, 1400);
+    setTimeout(() => { w.classList.remove('on', 'open'); document.body.classList.remove('wrapped'); toast('🎄 MERRY CHRISTMAS! See you at 11:30!'); setTimeout(showTodayList, 1600); }, 1400);
   });
 }
 maybeWrap();
+// On Christmas Day, everyone's personal list pops up once (after unwrapping, or on first visit that day).
+function showTodayList() {
+  if (store.get('xmasTodayList2026')) return;
+  if (!loadedOnce || dlg.open) return setTimeout(showTodayList, 800);
+  store.set('xmasTodayList2026', '1');
+  openMyList({ today: true });
+}
+(() => { const e = etParts(); if (e.y === 2026 && e.m === 12 && e.d === 25 && store.get('xmasUnwrapped2026')) setTimeout(showTodayList, 2500); })();
+
+/* ---------- live updates (Supabase Realtime) ---------- */
+(() => {
+  const sc = document.createElement('script');
+  sc.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js';
+  sc.async = true;
+  sc.onload = () => {
+    try {
+      const client = window.supabase.createClient(SB_URL, SB_KEY);
+      const ch = client.channel('xmas-live');
+      ['xmas_items', 'xmas_claims', 'xmas_rsvps', 'xmas_votes'].forEach((table) =>
+        ch.on('postgres_changes', { event: '*', schema: 'public', table }, (p) => onLive(table, p)));
+      ch.subscribe((status) => { live = status === 'SUBSCRIBED'; });
+    } catch { /* polling keeps working */ }
+  };
+  document.head.appendChild(sc);
+})();
+function onLive(table, p) {
+  const rec = p.new || {};
+  if (table === 'xmas_claims' && p.eventType === 'INSERT') {
+    const key = rec.item_id + '|' + String(rec.name).toLowerCase();
+    fresh.set(rec.item_id, Date.now());
+    if (!myRecent.has(key)) {
+      const say = () => { const it = items.find((i) => i.id === rec.item_id); if (it) toast(`🎉 ${rec.name} just signed up for ${it.name}${rec.qty > 1 ? ` (×${rec.qty})` : ''}!`); };
+      if (items.some((i) => i.id === rec.item_id)) say(); else setTimeout(say, 900);
+    } else myRecent.delete(key);
+    setTimeout(renderItems, 4200);              // let the gold highlight fade, then redraw plain
+  }
+  if (table === 'xmas_rsvps' && p.eventType === 'INSERT' && !isMine(rec.family)) toast(`🎄 ${rec.family} just RSVP’d!`);
+  if (table === 'xmas_items' && p.eventType === 'INSERT') fresh.set(rec.id, Date.now());
+  reloadSoon();
+}
 
 /* ---------- 9. ugly sweater mode ---------- */
 function setSweater(on, announce) {

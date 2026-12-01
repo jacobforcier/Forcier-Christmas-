@@ -873,3 +873,37 @@ body.sweater h1 { animation: itch 4s ease-in-out infinite; }
 [data-theme=polar] .santa-tracker, [data-theme=miracle] .santa-tracker { color: #3a2a10; --muted: #7b6440; --chip: rgba(176,51,31,.12); --accent: #b0331f; }
 .motion-link { display: inline-block; margin-top: 6px; padding: 4px 10px; border: 0; border-radius: 999px; background: var(--accent); color: var(--on-accent); font: inherit; font-size: .8rem; font-weight: 800; font-style: normal; }
 .motion-link:disabled { background: transparent; color: var(--ink); padding-left: 0; }
+
+/* ================= sign-ups v2: doubles, locks, live, my list ================= */
+.jump .mylist-pill { background: var(--accent2); color: var(--on-accent2, #fff); border-color: transparent; }
+.item .x { font-weight: 900; color: var(--accent); }
+.item .lock { font-size: .8em; opacity: .8; }
+.item.locked button { cursor: default; }
+.item.locked .who::before { content: '★ '; }
+.tally-pill { flex-shrink: 0; margin-left: 6px; padding: 2px 8px; border-radius: 999px; font-size: .72rem; font-weight: 900; background: var(--chip); color: var(--accent); white-space: nowrap; }
+.tally-pill.ok { background: #2fbf71; color: #fff; }
+.item.partial .nm { opacity: 1; }
+.item.fresh button { animation: freshglow 4s ease-out; }
+@keyframes freshglow { 0% { background: rgba(255,207,63,.55); box-shadow: 0 0 0 2px #ffcf3f; } 30% { background: rgba(255,207,63,.35); } 100% { background: transparent; box-shadow: none; } }
+.claim-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
+.claim-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 10px 8px 12px; border-radius: 10px; background: var(--chip); font-weight: 700; }
+.qty { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; padding: 4px; border-radius: 12px; border: 2px solid var(--line); background: var(--field); }
+.qty button { width: 36px; height: 36px; border: 0; border-radius: 9px; background: var(--chip); color: var(--ink); font-size: 1.2rem; font-weight: 900; }
+.qty output { min-width: 2em; text-align: center; font-size: 1.15rem; font-weight: 900; color: var(--ink); }
+.linkish { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-weight: 700; text-decoration: underline; }
+.my-list { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 6px; }
+.my-list label { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--chip); font-weight: 800; cursor: pointer; }
+.my-list input { width: 22px; height: 22px; accent-color: var(--accent); flex-shrink: 0; }
+.my-list input:checked ~ .ml-nm { text-decoration: line-through; opacity: .6; }
+.ml-ico { font-size: 1.2rem; }
+.ml-count { margin: 4px 0 12px; font-size: .85rem; font-weight: 800; color: var(--accent); }
+.ml-when { padding: 12px; border-radius: 12px; border: 1px dashed var(--line); text-align: center; }
+.ml-when b { display: block; } .ml-when span { display: block; font-size: .88rem; color: var(--muted); }
+.ml-links { display: flex; justify-content: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.ml-links .btn { padding: 7px 14px; font-size: .85rem; }
+.name-picks { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; max-height: 40vh; overflow-y: auto; }
+.name-pick { border: 2px solid var(--line); border-radius: 999px; padding: 7px 14px; background: var(--field); color: var(--ink); font-weight: 800; }
+.name-pick:active { background: var(--accent); color: var(--on-accent); }
+.countdown div.ping { animation: ping .5s cubic-bezier(.2, 1.6, .4, 1); }
+body.to-virginia::after { content: ''; position: fixed; inset: 0; z-index: 200; background: #efe6d0; animation: fadein .6s forwards; }
+@keyframes fadein { from { opacity: 0; } to { opacity: 1; } }

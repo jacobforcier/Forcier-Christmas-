@@ -1,6 +1,6 @@
 /* ---------- config ---------- */
 const secret = (id) => window.secretFound && window.secretFound(id);
-const SITE_VERSION = '2026.11.16.15'; // keep in sync with version.txt and the ?v= tags in index.html
+const SITE_VERSION = '2026.12.01.1'; // keep in sync with version.txt and the ?v= tags in index.html
 const SB_URL = 'https://jkgsytjstauxstiabhwz.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImprZ3N5dGpzdGF1eHN0aWFiaHd6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA2MDI2ODAsImV4cCI6MjEwNjE3ODY4MH0.M8OzkHtXxaqGddAfmN26F2it1P-kIgttIUXWBHzgi1g';
 const PARTY = new Date(Date.UTC(2026, 11, 25, 16, 30)); // 11:30am Eastern
@@ -33,7 +33,7 @@ function table(name) {
     remove: (filter) => run('DELETE', filter),
   };
 }
-const T_ITEMS = table('xmas_items'), T_RSVP = table('xmas_rsvps'), T_VOTES = table('xmas_votes');
+const T_ITEMS = table('xmas_items'), T_RSVP = table('xmas_rsvps'), T_VOTES = table('xmas_votes'), T_CLAIMS = table('xmas_claims');
 const byId = (id) => `id=eq.${encodeURIComponent(id)}`;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -43,7 +43,7 @@ const store = {
 };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-let theme, items = [], rsvps = [], votes = [], loadedOnce = false;
+let theme, items = [], rsvps = [], votes = [], claims = [], loadedOnce = false;
 
 /* ---------- theme picking ---------- */
 // Random, but never one of the last few movies this phone has seen.
@@ -176,29 +176,41 @@ $('shuffle').addEventListener('click', () => { if (window.suppressShuffle) { win
 
 /* ---------- data ---------- */
 async function load() {
-  const [a, b, c] = await Promise.all([
+  const [a, b, c, d] = await Promise.all([
     T_ITEMS.list('sort,created_at'),
     T_RSVP.list('created_at'),
     T_VOTES.list('updated_at', 'vote'),
+    T_CLAIMS.list('created_at'),
   ]);
-  if (a.error || b.error) {
+  if (a.error || b.error || d.error) {
     $('cats').innerHTML = '<p class="loading">Couldn’t reach the North Pole server. Try refreshing in a sec. 📡</p>';
     return;
   }
   const first = !loadedOnce; loadedOnce = true;
-  items = a.data; rsvps = b.data;
+  items = a.data; rsvps = b.data; claims = d.data; lastLoad = Date.now();
   if (c.data) votes = c.data.map((v) => v.vote);
   renderAll();
   if (first && !showing) playMeter(); else checkFullHouse();
 }
 let reloadT;
 const reloadSoon = () => { clearTimeout(reloadT); reloadT = setTimeout(load, 250); };
-setInterval(() => { if (!document.hidden && !dlg.open) load(); }, 12000);
+let lastLoad = 0, live = false;
+// with the live connection up, a slow safety refresh is enough; otherwise poll every 12s
+setInterval(() => { if (!document.hidden && !dlg.open && (!live || Date.now() - lastLoad > 60000)) load(); }, 12000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) reloadSoon(); });
 
 /* ---------- render ---------- */
+const claimsFor = (id) => claims.filter((c) => c.item_id === id);
+const brought = (id) => claimsFor(id).reduce((n, c) => n + c.qty, 0);
+const covered = (it) => brought(it.id) >= (it.needed || 1);
+const whoText = (id) => {
+  const by = new Map();                         // same name signing up twice → "×2"
+  claimsFor(id).forEach((c) => by.set(c.name, (by.get(c.name) || 0) + c.qty));
+  return [...by].map(([n, q]) => esc(n) + (q > 1 ? ` <b class="x">×${q}</b>` : '')).join(', ');
+};
+const fresh = new Map();                        // item id → time it changed live (gold highlight)
 function stats() {
-  const total = items.length, claimed = items.filter((i) => i.claimed_by).length;
+  const total = items.length, claimed = items.filter(covered).length;
   return { total, claimed, pct: total ? claimed / total : 0 };
 }
 
@@ -213,18 +225,24 @@ function renderAll() {
 
 function renderItems() {
   if (!items.length) return;
+  const now = Date.now();
   $('cats').innerHTML = CAT_ORDER.map((c) => {
-    const list = items.filter((i) => i.category === c);
+    const list = items.filter((i) => i.category === c).sort((x, y) => (y.locked - x.locked) || (x.sort - y.sort));
     const [name, kick] = theme.cats[c];
-    const open = list.filter((i) => !i.claimed_by).length;
+    const open = list.filter((i) => !covered(i)).length;
     return `<article class="cat cat-${c}">
       <header><span class="ico">${CAT_ICON[c]}</span><div><h3>${name}</h3><p>${esc(kick)}</p></div>
       <span class="count ${open || !list.length ? '' : 'done'}">${!list.length ? 'add one!' : open ? open + ' open' : 'all set ✓'}</span></header>
-      <ul>${list.map((i) => `<li class="item ${i.claimed_by ? 'claimed' : 'open'}">
+      <ul>${list.map((i) => {
+        const n = brought(i.id), need = i.needed || 1, has = n > 0, done = n >= need;
+        const tally = need > 1 ? `<span class="tally-pill ${done ? 'ok' : ''}">${done ? 'Covered ✓' : `${n} of ${need}`}</span>` : '';
+        const isFresh = fresh.has(i.id) && now - fresh.get(i.id) < 4000;
+        return `<li class="item ${done ? 'claimed' : has ? 'partial' : 'open'} ${i.locked ? 'locked' : ''} ${isFresh ? 'fresh' : ''}">
         <button type="button" data-id="${i.id}">
-          <span class="nm">${esc(i.name)}</span><span class="dots"></span>
-          ${i.claimed_by ? `<span class="who">${esc(i.claimed_by)}</span>` : `<span class="claim">${esc(theme.claimBtn)}</span>`}
-        </button></li>`).join('')}
+          <span class="nm">${esc(i.name)}${i.locked ? ' <span class="lock" title="Reserved by the hosts">🔒</span>' : ''}</span><span class="dots"></span>
+          ${has ? `<span class="who">${whoText(i.id)}</span>` : ''}${tally}${!done && !has ? `<span class="claim">${esc(theme.claimBtn)}</span>` : ''}
+        </button></li>`;
+      }).join('')}
         <li class="add"><button type="button" data-add="${c}">+ add something to ${name.toLowerCase()}</button></li>
       </ul></article>`;
   }).join('');
@@ -236,7 +254,8 @@ $('cats').addEventListener('click', (e) => {
   if (b.dataset.add) return addItemDialog(b.dataset.add);
   const it = items.find((i) => i.id === b.dataset.id);
   if (!it) return;
-  if (it.claimed_by) claimedDialog(it); else claimDialog(it, e);
+  if (it.locked) return toast(`🔒 ${it.name} is taken care of by the hosts${claimsFor(it.id).length ? ` (${claimsFor(it.id).map((c) => c.name).join(', ')})` : ''}. Ask them if you want to swap!`);
+  itemDialog(it, e);
 });
 
 function renderRsvps() {
@@ -270,65 +289,131 @@ function openDialog(title, body, actions) {
 dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
 
 const myName = () => store.get('xmasName') || '';
-
-async function claimDialog(it, ev) {
-  const r = await openDialog(`Who’s bringing ${it.name}?`,
-    `<label class="field">Your name / family<input id="dName" maxlength="40" required value="${esc(myName())}" placeholder="e.g. Aunt Linda"></label>`,
-    [{ label: 'Never mind', value: null, cls: 'ghost' }, { label: theme.claimBtn + ' 🎁', value: 'ok', submit: true }]);
-  const name = r && $('dName').value.trim();
+// every name this phone has used (claims, RSVPs): used for "My list"
+function myNames() { try { return JSON.parse(store.get('xmasMine') || '[]'); } catch { return []; } }
+function rememberMe(name) {
   if (!name) return;
   store.set('xmasName', name);
-  const { data, error } = await T_ITEMS.update({ claimed_by: name, updated_at: new Date() }, `${byId(it.id)}&claimed_by=is.null`);
+  const list = myNames().filter((n) => n.toLowerCase() !== name.toLowerCase());
+  list.unshift(name); store.set('xmasMine', JSON.stringify(list.slice(0, 6)));
+}
+const isMine = (name) => myNames().some((n) => n.toLowerCase() === String(name).trim().toLowerCase());
+const myRecent = new Set();                     // claims this phone just made: no "X just signed up" note for yourself
+
+function qtyStepper(id, val = 1) {
+  return `<div class="field">How many are you bringing?<div class="qty"><button type="button" data-q="-1" aria-label="fewer">−</button><output id="${id}">${val}</output><button type="button" data-q="1" aria-label="more">+</button></div></div>`;
+}
+function bindQty(id) {
+  $('dlgBody').querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => {
+    const o = $(id); o.textContent = Math.max(1, Math.min(10, +o.textContent + +b.dataset.q));
+  }));
+}
+
+async function itemDialog(it, ev) {
+  const cl = claimsFor(it.id), need = it.needed || 1, n = brought(it.id), done = n >= need;
+  const list = cl.length ? `<ul class="claim-list">${cl.map((c) => `<li><span>${esc(c.name)}${c.qty > 1 ? ` <b class="x">×${c.qty}</b>` : ''}</span>
+      <button type="button" class="mini" data-rm="${c.id}" aria-label="Remove ${esc(c.name)}">remove</button></li>`).join('')}</ul>` : '';
+  const status = need > 1 ? `<p class="dlg-note">${done ? 'Covered ✓' : `${n} of ${need} so far`}. Doubles are always welcome.</p>`
+    : cl.length ? '<p class="dlg-note">Already covered, but doubles are welcome!</p>' : '';
+  const acts = [{ label: 'Close', value: null, cls: 'ghost' }];
+  if (it.added_by) acts.push({ label: 'Delete dish', value: 'delete', cls: 'warn' });
+  acts.push({ label: cl.length ? 'Me too! 🎁' : theme.claimBtn + ' 🎁', value: 'ok', submit: true });
+  const p = openDialog(cl.length ? it.name : `Who’s bringing ${it.name}?`,
+    `${list}${status}<label class="field">Your name / family<input id="dName" maxlength="40" required value="${esc(myName())}" placeholder="e.g. Aunt Linda"></label>${qtyStepper('dQty')}`, acts);
+  bindQty('dQty');
+  $('dlgBody').querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', async () => {
+    const c = cl.find((x) => x.id === b.dataset.rm);
+    dlg.close();
+    const { error } = await T_CLAIMS.remove(byId(c.id));
+    toast(error ? 'Hmm, that didn’t save. Try again?' : `${c.name} is off ${it.name}.`);
+    load();
+  }));
+  const r = await p;
+  if (r === 'delete') { await T_ITEMS.remove(byId(it.id)); toast(`${it.name} removed from the list.`); return load(); }
+  if (r !== 'ok') return;
+  const name = $('dName').value.trim(), qty = +$('dQty').textContent || 1;
+  if (!name) return;
+  rememberMe(name);
+  myRecent.add(it.id + '|' + name.toLowerCase());
+  const { data, error } = await T_CLAIMS.insert({ item_id: it.id, name, qty });
   if (error) return toast('Hmm, that didn’t save. Try again?');
-  if (!data.length) { toast('Ope — someone beat you to it!'); return load(); }
-  it.claimed_by = name;
+  claims.push(...(data || []));
   renderAll();
   const x = ev ? ev.clientX : innerWidth / 2, y = ev ? ev.clientY : innerHeight / 2;
   burst(x, y, 60); jingle();
-  toast(`🎉 ${it.name} is covered. Thanks, ${name}!`);
-}
-
-async function claimedDialog(it) {
-  const acts = [
-    { label: 'Close', value: null, cls: 'ghost' },
-    { label: 'Release it', value: 'release', cls: 'warn' },
-    { label: 'Save name', value: 'rename', submit: true },
-  ];
-  if (it.added_by) acts.splice(1, 0, { label: 'Delete item', value: 'delete', cls: 'warn' });
-  const r = await openDialog(it.name,
-    `<p class="dlg-note">Currently being brought by <b>${esc(it.claimed_by)}</b>.</p>
-     <label class="field">Change the name<input id="dName" maxlength="40" required value="${esc(it.claimed_by)}"></label>`, acts);
-  if (r === 'rename') {
-    const n = $('dName').value.trim(); if (!n) return;
-    await T_ITEMS.update({ claimed_by: n, updated_at: new Date() }, byId(it.id));
-    toast('Updated ✏️');
-  } else if (r === 'release') {
-    await T_ITEMS.update({ claimed_by: null, updated_at: new Date() }, byId(it.id));
-    toast(`${it.name} is back up for grabs.`);
-  } else if (r === 'delete') {
-    await T_ITEMS.remove(byId(it.id));
-    toast(`${it.name} removed from the list.`);
-  } else return;
-  load();
+  toast(`🎉 ${qty > 1 ? qty + ' × ' : ''}${it.name}: thanks, ${name}!`);
+  checkFullHouse();
 }
 
 async function addItemDialog(cat) {
-  const r = await openDialog(`Add to ${theme.cats[cat][0]}`,
+  const p = openDialog(`Add to ${theme.cats[cat][0]}`,
     `<label class="field">What is it?<input id="dItem" maxlength="60" required placeholder="e.g. Deviled eggs"></label>
      <label class="field">Your name / family<input id="dName" maxlength="40" value="${esc(myName())}" placeholder="optional if you’re not bringing it"></label>
-     <label class="check"><input type="checkbox" id="dMine" checked> I’m bringing it</label>`,
+     <label class="check"><input type="checkbox" id="dMine" checked> I’m bringing it</label>${qtyStepper('dQty')}`,
     [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'Add it', value: 'ok', submit: true }]);
+  bindQty('dQty');
+  const r = await p;
   if (!r) return;
-  const name = $('dItem').value.trim(), who = $('dName').value.trim(), mine = $('dMine').checked;
+  const name = $('dItem').value.trim(), who = $('dName').value.trim(), mine = $('dMine').checked, qty = +$('dQty').textContent || 1;
   if (!name) return;
   if (mine && !who) return toast('Add your name so we know who’s bringing it!');
-  if (who) store.set('xmasName', who);
-  const { error } = await T_ITEMS.insert({ category: cat, name, claimed_by: mine ? who : null, added_by: who || 'someone', sort: 500 });
-  if (error) return toast('That didn’t save — try again?');
-  if (mine) { burst(innerWidth / 2, innerHeight / 2, 60); jingle(); }
+  if (who) rememberMe(who);
+  const { data, error } = await T_ITEMS.insert({ category: cat, name, added_by: who || 'someone', sort: 500 });
+  if (error || !data.length) return toast('That didn’t save. Try again?');
+  if (mine) { myRecent.add(data[0].id + '|' + who.toLowerCase()); await T_CLAIMS.insert({ item_id: data[0].id, name: who, qty }); burst(innerWidth / 2, innerHeight / 2, 60); jingle(); }
   toast(`➕ ${name} added!`);
   load();
 }
+
+/* ---------- 📝 My list: what this phone signed up to bring ---------- */
+function allNames() {
+  const set = new Map();
+  claims.forEach((c) => set.set(c.name.toLowerCase(), c.name));
+  rsvps.forEach((r) => set.set(r.family.toLowerCase(), r.family));
+  return [...set.values()].sort((a, b) => a.localeCompare(b));
+}
+function packed() { try { return JSON.parse(store.get('xmasPacked') || '{}'); } catch { return {}; } }
+function openMyList(opts = {}) {
+  if (dlg.open) return;
+  const names = myNames();
+  if (!names.length) return whoAreYou(opts);
+  const mine = claims.filter((c) => isMine(c.name));
+  const pk = packed();
+  const rows = mine.map((c) => { const it = items.find((i) => i.id === c.item_id); if (!it) return '';
+    return `<li><label><input type="checkbox" data-pk="${c.id}" ${pk[c.id] ? 'checked' : ''}><span class="ml-ico">${CAT_ICON[it.category] || '🎁'}</span>
+      <span class="ml-nm">${esc(it.name)}${c.qty > 1 ? ` <b class="x">×${c.qty}</b>` : ''}</span></label></li>`; }).join('');
+  const day = opts.today ? 'Your list for today 🎄' : 'Your Christmas list';
+  const p = openDialog(day,
+    `<p class="dlg-note">For <b>${names.map(esc).join(' / ')}</b> <button type="button" class="linkish" id="mlSwitch">not you?</button></p>
+     ${mine.length ? `<ul class="my-list">${rows}</ul><p class="ml-count" id="mlCount"></p>` : `<p class="dlg-note">You haven’t signed up for anything yet. The food list could use you! 😉</p>`}
+     <div class="ml-when"><b>Friday 12/25 · doors 11:30am</b><span>56 Old Fort Ln, Dunbarton, NH</span>
+       <div class="ml-links"><a class="btn ghost" href="${$('directions').href}" target="_blank" rel="noopener">Directions ➜</a>
+       <a class="btn ghost" href="${isApple ? 'christmas.ics' : GCAL}" ${isApple ? '' : 'target="_blank" rel="noopener"'}>📅 Calendar</a></div></div>`,
+    [{ label: mine.length ? 'Done' : 'Go to the food list', value: mine.length ? null : 'food', cls: mine.length ? '' : '' }]);
+  const count = () => { const el = $('mlCount'); if (!el) return; const all = mine.length, got = mine.filter((c) => packed()[c.id]).length;
+    el.textContent = got === all ? '✅ All packed. See you there!' : `${got} of ${all} packed`; };
+  count();
+  $('dlgBody').querySelectorAll('[data-pk]').forEach((b) => b.addEventListener('change', () => {
+    const k = packed(); if (b.checked) k[b.dataset.pk] = 1; else delete k[b.dataset.pk];
+    store.set('xmasPacked', JSON.stringify(k)); count();
+    if (b.checked) { const r = b.getBoundingClientRect(); burst(r.left + 10, r.top + 10, 18); }
+  }));
+  $('mlSwitch').addEventListener('click', () => { store.set('xmasMine', '[]'); dlg.close(); setTimeout(() => whoAreYou(opts), 50); });
+  p.then((r) => { if (r === 'food') $('menuBlock').scrollIntoView({ behavior: 'smooth' }); });
+}
+function whoAreYou(opts) {
+  const names = allNames();
+  const p = openDialog('Who are you?',
+    `<p class="dlg-note">Pick your name or family, the way you signed up:</p>
+     <div class="name-picks">${names.map((n) => `<button type="button" class="name-pick" data-name="${esc(n)}">${esc(n)}</button>`).join('')}</div>
+     <label class="field">Or type it<input id="dWho" maxlength="40" placeholder="e.g. Beckers"></label>`,
+    [{ label: 'Cancel', value: null, cls: 'ghost' }, { label: 'That’s me', value: 'ok', submit: true }]);
+  const pick = (n) => { rememberMe(n); dlg.close(); setTimeout(() => openMyList(opts), 50); };
+  $('dlgBody').querySelectorAll('[data-name]').forEach((b) => b.addEventListener('click', () => pick(b.dataset.name)));
+  $('dWho').required = false;
+  p.then((r) => { const v = r === 'ok' && $('dWho').value.trim(); if (v) { rememberMe(v); setTimeout(() => openMyList(opts), 50); } });
+}
+$('myListBtn').addEventListener('click', (e) => { e.preventDefault(); openMyList(); });
 
 /* ---------- RSVPs ---------- */
 const stepState = { rAdults: 2, rKids: 0 };
@@ -347,7 +432,7 @@ $('rsvpForm').addEventListener('submit', async (e) => {
   const q = existing ? T_RSVP.update(row, byId(existing.id)) : T_RSVP.insert(row);
   const { error } = await q;
   if (error) return toast('Hmm, that didn’t save. Try again?');
-  store.set('xmasName', store.get('xmasName') || family);
+  if (!existing) rememberMe(family); else store.set('xmasName', store.get('xmasName') || family);
   $('rsvpForm').reset(); stepState.rAdults = 2; stepState.rKids = 0; $('rAdults').textContent = 2; $('rKids').textContent = 0;
   const r = $('rSubmit').getBoundingClientRect();
   burst(r.left + r.width / 2, r.top, 70); jingle();
@@ -376,7 +461,7 @@ $('rsvpList').addEventListener('click', async (e) => {
 
 /* ---------- jump bar ---------- */
 function renderJump() {
-  const open = items.filter((i) => !i.claimed_by).length;
+  const open = items.filter((i) => !covered(i)).length;
   $('jbFood').textContent = items.length ? (open ? open : '✓') : '';
   $('jbFood').classList.toggle('done', items.length > 0 && !open);
 }
